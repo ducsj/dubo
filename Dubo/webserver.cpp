@@ -56,12 +56,12 @@ void DuboWebServer::begin() {
     m_server = new WebServer(m_port);
 
     // Register HTTP request handlers
-    m_server->on("/", HTTP_GET, [this]() { handleRoot(); });
-    m_server->on("/status", HTTP_GET, [this]() { handleStatus(); });
-    m_server->on("/forward", HTTP_GET, [this]() { handleForward(); });
-    m_server->on("/reverse", HTTP_GET, [this]() { handleReverse(); });
-    m_server->on("/stop", HTTP_GET, [this]() { handleStop(); });
-    m_server->onNotFound([this]() { handleNotFound(); });
+    m_server->on("/", HTTP_GET, std::bind(&DuboWebServer::handleRoot, this));
+    m_server->on("/status", HTTP_GET, std::bind(&DuboWebServer::handleStatus, this));
+    m_server->on("/forward", HTTP_GET, std::bind(&DuboWebServer::handleForward, this));
+    m_server->on("/reverse", HTTP_GET, std::bind(&DuboWebServer::handleReverse, this));
+    m_server->on("/stop", HTTP_GET, std::bind(&DuboWebServer::handleStop, this));
+    m_server->onNotFound(std::bind(&DuboWebServer::handleNotFound, this));
 
     // Start the server
     m_server->begin();
@@ -150,6 +150,108 @@ uint8_t DuboWebServer::getSignalQuality() {
 }
 
 //===========================================================================
+// HTML PAGE GENERATOR
+//===========================================================================
+
+/**
+ * @brief Generate the main dashboard HTML page
+ */
+String DuboWebServer::generateHtmlPage() {
+    String html = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\">";
+    html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">";
+    html += "<title>Dubo - ESP32 Motor Control</title>";
+    html += "<style>";
+    html += "*{margin:0;padding:0;box-sizing:border-box}";
+    html += "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;";
+    html += "background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);min-height:100vh;color:#eee;padding:20px}";
+    html += ".container{max-width:600px;margin:0 auto}";
+    html += "h1{text-align:center;color:#00d4ff;margin-bottom:30px;font-size:2.5em;";
+    html += "text-shadow:0 0 20px rgba(0,212,255,0.5)}";
+    html += ".card{background:rgba(255,255,255,0.05);border-radius:15px;padding:20px;";
+    html += "margin-bottom:20px;backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.1)}";
+    html += ".card h2{color:#00d4ff;margin-bottom:15px;font-size:1.2em;";
+    html += "border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:10px}";
+    html += ".status-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:15px}";
+    html += ".status-item{background:rgba(0,0,0,0.3);padding:15px;border-radius:10px}";
+    html += ".status-item .label{color:#888;font-size:0.85em;margin-bottom:5px}";
+    html += ".status-item .value{font-size:1.3em;font-weight:bold;color:#fff}";
+    html += ".motor-status{text-align:center;padding:20px}";
+    html += ".motor-status .indicator{width:20px;height:20px;border-radius:50%;";
+    html += "display:inline-block;margin-right:10px;vertical-align:middle}";
+    html += ".motor-status .indicator.moving{background:#00ff00;box-shadow:0 0 10px #00ff00}";
+    html += ".motor-status .indicator.stopped{background:#ff4444;box-shadow:0 0 10px #ff4444}";
+    html += ".controls{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}";
+    html += ".btn{padding:15px 25px;border:none;border-radius:10px;font-size:1em;";
+    html += "font-weight:bold;cursor:pointer;transition:all 0.3s ease;text-transform:uppercase;min-width:120px}";
+    html += ".btn:hover{transform:translateY(-2px)}";
+    html += ".btn:active{transform:translateY(0)}";
+    html += ".btn-forward{background:linear-gradient(135deg,#00b894,#00cec9);color:#fff}";
+    html += ".btn-forward:hover{box-shadow:0 5px 20px rgba(0,184,148,0.4)}";
+    html += ".btn-reverse{background:linear-gradient(135deg,#e17055,#d63031);color:#fff}";
+    html += ".btn-reverse:hover{box-shadow:0 5px 20px rgba(225,112,85,0.4)}";
+    html += ".btn-stop{background:linear-gradient(135deg,#636e72,#2d3436);color:#fff}";
+    html += ".btn-stop:hover{box-shadow:0 5px 20px rgba(99,110,114,0.4)}";
+    html += ".btn-steps{background:linear-gradient(135deg,#6c5ce7,#a29bfe);color:#fff}";
+    html += ".btn-steps:hover{box-shadow:0 5px 20px rgba(108,92,231,0.4)}";
+    html += ".api-info{font-size:0.9em;color:#888}";
+    html += ".api-info code{background:rgba(0,0,0,0.3);padding:2px 6px;border-radius:4px;color:#00d4ff}";
+    html += "footer{text-align:center;margin-top:30px;color:#666;font-size:0.85em}";
+    html += "</style></head><body>";
+    html += "<div class=\"container\">";
+    html += "<h1>Dubo</h1>";
+    html += "<div class=\"card\"><h2>System Status</h2>";
+    html += "<div class=\"status-grid\">";
+    html += "<div class=\"status-item\"><div class=\"label\">Uptime</div>";
+    html += "<div class=\"value\" id=\"uptime\">Loading...</div></div>";
+    html += "<div class=\"status-item\"><div class=\"label\">Free Heap</div>";
+    html += "<div class=\"value\" id=\"heap\">Loading...</div></div>";
+    html += "<div class=\"status-item\"><div class=\"label\">WiFi Signal</div>";
+    html += "<div class=\"value\" id=\"rssi\">Loading...</div></div>";
+    html += "<div class=\"status-item\"><div class=\"label\">IP Address</div>";
+    html += "<div class=\"value\" id=\"ip\">Loading...</div></div>";
+    html += "</div></div>";
+    html += "<div class=\"card\"><h2>Motor Control</h2>";
+    html += "<div class=\"motor-status\">";
+    html += "<span class=\"indicator stopped\" id=\"motorIndicator\"></span>";
+    html += "<span id=\"motorStatus\">Stopped</span>";
+    html += "</div>";
+    html += "<div class=\"controls\">";
+    html += "<button class=\"btn btn-forward\" onclick=\"sendCommand('/forward')\">Forward</button>";
+    html += "<button class=\"btn btn-reverse\" onclick=\"sendCommand('/reverse')\">Reverse</button>";
+    html += "<button class=\"btn btn-stop\" onclick=\"sendCommand('/stop')\">Stop</button>";
+    html += "<button class=\"btn btn-steps\" onclick=\"sendCommand('/forward?steps=100')\">Move 100</button>";
+    html += "</div></div>";
+    html += "<div class=\"card\"><h2>REST API</h2>";
+    html += "<div class=\"api-info\">";
+    html += "<p><code>/status</code> - Get system status</p>";
+    html += "<p><code>/forward</code> - Start forward rotation</p>";
+    html += "<p><code>/reverse</code> - Start reverse rotation</p>";
+    html += "<p><code>/stop</code> - Stop motor</p>";
+    html += "</div></div>";
+    html += "<footer>Dubo ESP32-C3 Stepper Motor Controller<br>";
+    html += "<span id=\"bootTime\">Boot time: Loading...</span></footer>";
+    html += "</div>";
+    html += "<script>";
+    html += "function updateStatus(){fetch('/status').then(function(r){return r.json()}).then(function(data){";
+    html += "document.getElementById('uptime').textContent=data.uptime;";
+    html += "document.getElementById('heap').textContent=data.freeHeap+' B';";
+    html += "document.getElementById('rssi').textContent=data.rssi+' dBm';";
+    html += "document.getElementById('ip').textContent=data.ip;";
+    html += "var ind=document.getElementById('motorIndicator');";
+    html += "var stat=document.getElementById('motorStatus');";
+    html += "if(data.motorMoving){ind.className='indicator moving';";
+    html += "stat.textContent='Moving (Speed: '+data.motorSpeed+' us)'}else{";
+    html += "ind.className='indicator stopped';stat.textContent='Stopped'}})};";
+    html += "function sendCommand(e){fetch(e).then(function(r){return r.json()}).then(function(d){";
+    html += "console.log('Command:',d);updateStatus()})};";
+    html += "updateStatus();setInterval(updateStatus,1000);";
+    html += "document.getElementById('bootTime').textContent='Boot: '+new Date().toLocaleString();";
+    html += "</script></body></html>";
+    
+    return html;
+}
+
+//===========================================================================
 // HTTP REQUEST HANDLERS
 //===========================================================================
 
@@ -157,271 +259,7 @@ uint8_t DuboWebServer::getSignalQuality() {
  * @brief Handle root URL - Show dashboard
  */
 void DuboWebServer::handleRoot() {
-    // Get current status
-    StepperMotor* motor = getStepperMotor();
-    bool motorMoving = motor->isMoving();
-    uint32_t speed = motor->getSpeed();
-
-    // Build the HTML page
-    String html = R"(
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dubo - ESP32 Motor Control</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            min-height: 100vh;
-            color: #eee;
-            padding: 20px;
-        }
-        .container {
-            max-width: 600px;
-            margin: 0 auto;
-        }
-        h1 {
-            text-align: center;
-            color: #00d4ff;
-            margin-bottom: 30px;
-            font-size: 2.5em;
-            text-shadow: 0 0 20px rgba(0, 212, 255, 0.5);
-        }
-        .card {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 15px;
-            padding: 20px;
-            margin-bottom: 20px;
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-        .card h2 {
-            color: #00d4ff;
-            margin-bottom: 15px;
-            font-size: 1.2em;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-            padding-bottom: 10px;
-        }
-        .status-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 15px;
-        }
-        .status-item {
-            background: rgba(0, 0, 0, 0.3);
-            padding: 15px;
-            border-radius: 10px;
-        }
-        .status-item .label {
-            color: #888;
-            font-size: 0.85em;
-            margin-bottom: 5px;
-        }
-        .status-item .value {
-            font-size: 1.3em;
-            font-weight: bold;
-            color: #fff;
-        }
-        .motor-status {
-            text-align: center;
-            padding: 20px;
-        }
-        .motor-status .indicator {
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            display: inline-block;
-            margin-right: 10px;
-            vertical-align: middle;
-        }
-        .motor-status .indicator.moving {
-            background: #00ff00;
-            box-shadow: 0 0 10px #00ff00;
-        }
-        .motor-status .indicator.stopped {
-            background: #ff4444;
-            box-shadow: 0 0 10px #ff4444;
-        }
-        .controls {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            justify-content: center;
-        }
-        .btn {
-            padding: 15px 25px;
-            border: none;
-            border-radius: 10px;
-            font-size: 1em;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            text-transform: uppercase;
-            min-width: 120px;
-        }
-        .btn:hover {
-            transform: translateY(-2px);
-        }
-        .btn:active {
-            transform: translateY(0);
-        }
-        .btn:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-            transform: none;
-        }
-        .btn-forward {
-            background: linear-gradient(135deg, #00b894, #00cec9);
-            color: #fff;
-        }
-        .btn-forward:hover { box-shadow: 0 5px 20px rgba(0, 184, 148, 0.4); }
-        .btn-reverse {
-            background: linear-gradient(135deg, #e17055, #d63031);
-            color: #fff;
-        }
-        .btn-reverse:hover { box-shadow: 0 5px 20px rgba(225, 112, 85, 0.4); }
-        .btn-stop {
-            background: linear-gradient(135deg, #636e72, #2d3436);
-            color: #fff;
-        }
-        .btn-stop:hover { box-shadow: 0 5px 20px rgba(99, 110, 114, 0.4); }
-        .btn-steps {
-            background: linear-gradient(135deg, #6c5ce7, #a29bfe);
-            color: #fff;
-        }
-        .btn-steps:hover { box-shadow: 0 5px 20px rgba(108, 92, 231, 0.4); }
-        .api-info {
-            font-size: 0.9em;
-            color: #888;
-        }
-        .api-info code {
-            background: rgba(0, 0, 0, 0.3);
-            padding: 2px 6px;
-            border-radius: 4px;
-            color: #00d4ff;
-        }
-        footer {
-            text-align: center;
-            margin-top: 30px;
-            color: #666;
-            font-size: 0.85em;
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h1>🤖 Dubo</h1>
-        
-        <div class="card">
-            <h2>📊 System Status</h2>
-            <div class="status-grid">
-                <div class="status-item">
-                    <div class="label">Uptime</div>
-                    <div class="value" id="uptime">Loading...</div>
-                </div>
-                <div class="status-item">
-                    <div class="label">Free Heap</div>
-                    <div class="value" id="heap">Loading...</div>
-                </div>
-                <div class="status-item">
-                    <div class="label">WiFi Signal</div>
-                    <div class="value" id="rssi">Loading...</div>
-                </div>
-                <div class="status-item">
-                    <div class="label">IP Address</div>
-                    <div class="value" id="ip">Loading...</div>
-                </div>
-            </div>
-        </div>
-        
-        <div class="card">
-            <h2>⚡ Motor Control</h2>
-            <div class="motor-status">
-                <span class="indicator stopped" id="motorIndicator"></span>
-                <span id="motorStatus">Stopped</span>
-            </div>
-            <div class="controls">
-                <button class="btn btn-forward" onclick="sendCommand('/forward')">Forward</button>
-                <button class="btn btn-reverse" onclick="sendCommand('/reverse')">Reverse</button>
-                <button class="btn btn-stop" onclick="sendCommand('/stop')">Stop</button>
-                <button class="btn btn-steps" onclick="sendCommand('/forward?steps=100')">Move 100</button>
-            </div>
-        </div>
-        
-        <div class="card">
-            <h2>🔌 REST API</h2>
-            <div class="api-info">
-                <p><code>/status</code> - Get system status</p>
-                <p><code>/forward</code> - Start forward rotation</p>
-                <p><code>/reverse</code> - Start reverse rotation</p>
-                <p><code>/stop</code> - Stop motor</p>
-            </div>
-        </div>
-        
-        <footer>
-            Dubo ESP32-C3 Stepper Motor Controller<br>
-            <span id="bootTime">Boot time: Loading...</span>
-        </footer>
-    </div>
-    
-    <script>
-        // Update status every second
-        function updateStatus() {
-            fetch('/status')
-                .then(response => response.json())
-                .then(data => {
-                    document.getElementById('uptime').textContent = data.uptime;
-                    document.getElementById('heap').textContent = data.freeHeap + ' B';
-                    document.getElementById('rssi').textContent = data.rssi + ' dBm';
-                    document.getElementById('ip').textContent = data.ip;
-                    
-                    // Update motor status
-                    const indicator = document.getElementById('motorIndicator');
-                    const status = document.getElementById('motorStatus');
-                    
-                    if (data.motorMoving) {
-                        indicator.className = 'indicator moving';
-                        status.textContent = 'Moving (Speed: ' + data.motorSpeed + ' µs)';
-                    } else {
-                        indicator.className = 'indicator stopped';
-                        status.textContent = 'Stopped';
-                    }
-                })
-                .catch(err => console.error('Status update failed:', err));
-        }
-        
-        // Send command to API
-        function sendCommand(endpoint) {
-            fetch(endpoint)
-                .then(response => response.json())
-                .then(data => {
-                    console.log('Command response:', data);
-                    // Brief visual feedback
-                    updateStatus();
-                })
-                .catch(err => console.error('Command failed:', err));
-        }
-        
-        // Start periodic updates
-        updateStatus();
-        setInterval(updateStatus, 1000);
-        
-        // Show boot time
-        document.getElementById('bootTime').textContent = 
-            'Boot time: ' + new Date().toLocaleString();
-    </script>
-</body>
-</html>
-)";
-
-    // Send the HTML response
+    String html = generateHtmlPage();
     m_server->send(200, "text/html", html);
 }
 

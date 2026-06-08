@@ -1292,8 +1292,10 @@ Save as: `webserver.h`
 
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WebServer.h>
+#include <WebServer.h>  // ESP32 built-in web server
+#include <functional>   // For std::bind
 #include "config.h"
+#include "stepper.h"
 
 //===========================================================================
 // CLASS DECLARATION
